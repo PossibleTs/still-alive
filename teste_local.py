@@ -144,6 +144,50 @@ def conferir_persistencia() -> None:
     print("  ok   quiet primeiro, fading so com 30 dias, negociacao zera")
 
 
+def conferir_conta_calada() -> None:
+    """Leitura limpa com zero transacoes na janela e fato medido, nao "nao sei":
+    o token segue julgado por detentores e negociacao. So leitura com erro fica
+    indeterminada. Ate 12/2026, 413 projetos caiam em indeterminado aqui."""
+    base = {"nome": "T", "categoria": "Token", "emissor": "rC", "holders": 900,
+            "tx_janela": 0, "tx_emissor": 0, "tx_truncado": False,
+            "dias_sem_atividade": None, "dias_sem_emissor": None,
+            "blackholed": False, "site_ok": None}
+    falhas = []
+    casos = [
+        ("negociando", dict(base, trocas_7d=12), "ativo"),
+        ("blackholed negociando", dict(base, blackholed=True, trocas_7d=5), "ativo"),
+        ("sem negociacao, 1a leitura", dict(base, trocas_7d=0,
+            medido_em="2026-12-20T12:00:00+00:00"), "quieto"),
+        ("sem negociacao ha 40 dias", dict(base, trocas_7d=0,
+            medido_em="2026-12-20T12:00:00+00:00",
+            sem_negociacao_desde="2026-11-10T12:00:00+00:00",
+            leituras_sem_negociacao=3), "morrendo"),
+        ("blackholed sem negociacao ha 40 dias", dict(base, blackholed=True,
+            trocas_7d=0, medido_em="2026-12-20T12:00:00+00:00",
+            sem_negociacao_desde="2026-11-10T12:00:00+00:00",
+            leituras_sem_negociacao=3), "morrendo"),
+        ("site fora mas negociando", dict(base, site_ok=False, trocas_7d=7), "ativo"),
+        ("site fora e sem negociacao", dict(base, site_ok=False, trocas_7d=0), "morto"),
+        ("sem dado de negociacao", dict(base), "indeterminado"),
+        ("leitura com erro", dict(base, trocas_7d=12, erro_leitura="slowDown"),
+            "indeterminado"),
+        ("leitura truncada", dict(base, trocas_7d=12, tx_truncado=True),
+            "indeterminado"),
+    ]
+    for nome, p, esperado in casos:
+        situacao, motivo = classificar(p)
+        if situacao != esperado:
+            falhas.append(f"{nome}: {situacao}, esperado {esperado} ({motivo})")
+        elif esperado != "indeterminado" and "days ago" in motivo:
+            falhas.append(f"{nome}: motivo inventa uma data de atividade")
+    print("\nConta calada na janela")
+    for x in falhas:
+        print("  FALHA", x)
+    if falhas:
+        raise SystemExit(1)
+    print("  ok   silencio medido segue a regua do token; erro segue 'nao sei'")
+
+
 def main() -> None:
     projetos = []
     print("Classificacao dos casos de teste:\n")
@@ -170,6 +214,7 @@ def main() -> None:
         json.dump(dados, f, ensure_ascii=False, indent=1)
     conferir_regra_do_iou()
     conferir_persistencia()
+    conferir_conta_calada()
     print("\nContagem:", dados["contagem"])
     print("dados_teste.json escrito (veja com: python gerar_site.py dados_teste.json).")
 

@@ -910,7 +910,22 @@ def _avaliar(p: dict) -> tuple[str, str]:
             return "morto", "Website down and no measurable on-ledger activity."
         return "indeterminado", "Could not measure."
 
-    if dias is None:
+    # Leitura que DEU CERTO e voltou vazia: nenhuma transacao na janela. Nao ha
+    # "ultima atividade" para contar dias, mas o silencio da conta e um fato
+    # medido, nao falta de dado - e o token continua julgavel pelos detentores
+    # e pela negociacao, como qualquer outro. Ate 12/2026 isto caia em
+    # "indeterminado" antes de olhar o token: 413 projetos (2026-12-20), ~120
+    # deles negociando na semana e ~290 com sequencia de silencio ignorada.
+    # Erro de leitura continua sendo "nao sei" - so a leitura limpa entra aqui.
+    silencio_medido = (
+        dias is None
+        and p["categoria"] == "Token"
+        and p.get("tx_janela") == 0
+        and not p.get("tx_truncado")
+        and not (p.get("erro_leitura") or p.get("erro_medicao"))
+    )
+
+    if dias is None and not silencio_medido:
         return "indeterminado", _motivo_sem_leitura(p)
 
     # Emissor blackholed e desenho intencional: a atividade acontece entre os
@@ -929,15 +944,35 @@ def _avaliar(p: dict) -> tuple[str, str]:
             )
         return "parado", f"Issuer blackholed and only {holders} holders."
 
-    if dias > LIMIARES["dias_morto"]:
+    # Com silencio_medido so se sabe "30 dias ou mais": nao basta para os 180.
+    if dias is not None and dias > LIMIARES["dias_morto"]:
         return "morto", f"No transaction at all for {dias} days."
 
-    if site is False and tx < LIMIARES["tx_minimo"]:
+    # Na conta calada, so a negociacao diz se o token circula: site fora do ar
+    # nao basta para "morto" enquanto alguem negocia (MoreMarkets, 12/2026:
+    # 1034 detentores, 7 negociacoes na semana, site fora).
+    if site is False and tx < LIMIARES["tx_minimo"] and not (silencio_medido and not sem_negociacao):
         return "morto", f"Website down and only {tx_txt} transactions in 30 days."
 
     # Conta movimentada por estranhos, emissor calado. Nao e morte - o token
     # circula -, mas dizer "ativo" aqui seria creditar ao projeto o movimento
     # que os outros fazem.
+    if emissor_calado and silencio_medido:
+        if not sem_negociacao and not negociou:
+            # Sem dado de negociacao, o silencio da conta sozinho nao julga.
+            return "indeterminado", _motivo_sem_leitura(p)
+        quando = p.get("ledger_em") or p.get("medido_em")
+        lido = f" (read on {quando[:10]})" if quando else ""
+        conta = f"no transaction reached the issuer account in the 30-day window{lido}"
+        if negociou:
+            return "ativo", f"Token traded {janela_trocas}; {conta}."
+        conta = conta[0].upper() + conta[1:]
+        return _quieto_ou_morrendo(p, f"{conta}, and no trading {janela_trocas}.")
+
+    if dias is None:
+        # silencio_medido sem tx_emissor conhecido: nada abaixo sabe lidar.
+        return "indeterminado", _motivo_sem_leitura(p)
+
     if emissor_calado:
         desde = f"for {dias_calado} days" if dias_calado else "within the measured window"
         if negociou:
